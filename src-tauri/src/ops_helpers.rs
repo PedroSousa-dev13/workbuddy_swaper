@@ -5,6 +5,7 @@ use crate::engine::{self, Engine, RecordBase};
 use crate::error::{AppError, AppResult};
 use crate::filter::{self, collect_managed, PathFilter};
 use crate::models::*;
+use crate::pathutil::long_path;
 use crate::process::{self, TemplateCtx};
 use crate::progress::ProgressTracker;
 use crate::snapshot::{self, CaptureOutcome, CaptureRoot, SnapshotManifest};
@@ -467,10 +468,11 @@ pub fn update_snapshot_info_signature(
 // ---------------------------------------------------------------------------
 
 pub fn cleanup_empty_dirs(dir_root: &Path, filter: &PathFilter) {
-    if !dir_root.is_dir() {
+    let walk_root = long_path(dir_root);
+    if !walk_root.is_dir() {
         return;
     }
-    let dirs: Vec<PathBuf> = walkdir::WalkDir::new(dir_root)
+    let dirs: Vec<PathBuf> = walkdir::WalkDir::new(&walk_root)
         .follow_links(false)
         .contents_first(true)
         .into_iter()
@@ -479,7 +481,7 @@ pub fn cleanup_empty_dirs(dir_root: &Path, filter: &PathFilter) {
         .map(|e| e.into_path())
         .collect();
     for d in dirs {
-        let rel = filter::rel_from_root(dir_root, &d);
+        let rel = filter::rel_from_root(&walk_root, &d);
         if filter.matches_excludes(&rel) {
             continue;
         }
@@ -498,7 +500,7 @@ pub fn remove_managed_files(sources: &[StatePath], filter: &PathFilter) -> AppRe
     for sp in sources {
         let managed = collect_managed(sp, filter)?;
         for f in managed {
-            match fs::remove_file(&f.abs) {
+            match fs::remove_file(long_path(&f.abs)) {
                 Ok(()) => {
                     files += 1;
                     bytes = bytes.saturating_add(f.size);
@@ -539,7 +541,8 @@ pub fn apply_manifest_to_live_dir(
     root_id: &str,
     filter: &PathFilter,
 ) -> AppResult<(u64, u64)> {
-    fs::create_dir_all(live_dir)?;
+    let live_dir = long_path(live_dir);
+    fs::create_dir_all(&live_dir)?;
     let live_state = StatePath {
         id: root_id.to_string(),
         label: String::new(),
@@ -570,7 +573,11 @@ pub fn apply_manifest_to_live_dir(
                 format!("A raiz '{}' do snapshot não é uma pasta.", root_id),
             ));
         }
-        let base = snapshot::snapshot_dir(vault, profile_id).join("roots").join(root_id);
+        let base = long_path(
+            &snapshot::snapshot_dir(vault, profile_id)
+                .join("roots")
+                .join(root_id),
+        );
         for entry in &root.entries {
             let rel = filter::safe_rel_path(&entry.rel_path).ok_or_else(|| {
                 AppError::new("invalid_manifest", "Caminho inválido no manifesto do snapshot.")
@@ -588,6 +595,7 @@ pub fn apply_manifest_to_live_dir(
                 .ok_or_else(|| AppError::invalid(format!("Destino inválido: {}", dest.display())))?;
             fs::create_dir_all(parent)?;
             let tmp = tempfile::NamedTempFile::new_in(parent)?;
+            // O destino já está no formato estendido porque `live_dir` foi normalizado.
             let (size, sha) = {
                 let mut writer = BufWriter::new(tmp.as_file());
                 let res = crypto::read_snapshot_file_to_writer(&src, &mut writer, key)?;
@@ -609,7 +617,7 @@ pub fn apply_manifest_to_live_dir(
 
     for old in &old_files {
         if !desired.contains(&old.rel) {
-            match fs::remove_file(&old.abs) {
+            match fs::remove_file(long_path(&old.abs)) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => {
@@ -635,7 +643,7 @@ pub fn apply_manifest_to_live_dir(
         })?;
         count += 1;
     }
-    cleanup_empty_dirs(live_dir, filter);
+    cleanup_empty_dirs(&live_dir, filter);
     Ok((count, bytes))
 }
 

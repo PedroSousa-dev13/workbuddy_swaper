@@ -1,6 +1,6 @@
 [package]
 name = "workbuddy-harness"
-version = "0.1.0"
+version = "0.1.1"
 description = "WorkBuddy Harness — orquestrador nativo de troca de contas para o cliente WorkBuddy"
 authors = ["WorkBuddy Harness"]
 license = "MIT"

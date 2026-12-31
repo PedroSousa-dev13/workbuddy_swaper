@@ -16,6 +16,7 @@ pub mod ops_junction;
 pub mod ops_new_capture;
 pub mod ops_setup;
 pub mod ops_swap;
+pub mod pathutil;
 pub mod process;
 pub mod progress;
 pub mod snapshot;

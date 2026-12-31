@@ -6,6 +6,7 @@ use crate::filter::{
     collect_managed, safe_rel_path, signature_from_roots, ManagedFile, PathFilter,
 };
 use crate::models::{PathKind, SnapshotInfo, StatePath};
+use crate::pathutil::long_path;
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -98,7 +99,7 @@ pub fn junction_live_dir(vault: &Path, profile_id: &str, root_id: &str, single_r
 }
 
 pub fn read_manifest(vault: &Path, profile_id: &str) -> AppResult<Option<SnapshotManifest>> {
-    let path = manifest_path(vault, profile_id);
+    let path = long_path(&manifest_path(vault, profile_id));
     if !path.is_file() {
         return Ok(None);
     }
@@ -150,8 +151,9 @@ pub fn validate_manifest(manifest: &SnapshotManifest) -> AppResult<()> {
 }
 
 fn remove_dir_if_exists(path: &Path) {
+    let path = long_path(path);
     if path.exists() {
-        let _ = fs::remove_dir_all(path);
+        let _ = fs::remove_dir_all(&path);
     }
 }
 
@@ -209,7 +211,7 @@ pub fn capture_snapshot(
     cred_bytes: Option<&[u8]>,
     credential_count: u32,
 ) -> AppResult<CaptureOutcome> {
-    let pdir = profile_dir(vault, profile_id);
+    let pdir = long_path(&profile_dir(vault, profile_id));
     fs::create_dir_all(&pdir)?;
     let nonce = uuid::Uuid::new_v4().simple().to_string();
     let tmp_snap = pdir.join(format!("snapshot.tmp-{nonce}"));
@@ -351,7 +353,7 @@ pub fn verify_snapshot(
     key: Option<&VaultKey>,
 ) -> AppResult<(u64, u64)> {
     validate_manifest(manifest)?;
-    let snap = snapshot_dir(vault, profile_id);
+    let snap = long_path(&snapshot_dir(vault, profile_id));
     let mut files = 0u64;
     let mut bytes = 0u64;
     for root in &manifest.roots {
@@ -397,8 +399,9 @@ pub fn materialize_manifest_to_dir(
     only_root_ids: Option<&[String]>,
 ) -> AppResult<u64> {
     validate_manifest(manifest)?;
-    let snap = snapshot_dir(vault, profile_id);
-    fs::create_dir_all(dest_dir)?;
+    let snap = long_path(&snapshot_dir(vault, profile_id));
+    let dest_dir = long_path(dest_dir);
+    fs::create_dir_all(&dest_dir)?;
     let mut total = 0u64;
     for root in &manifest.roots {
         if let Some(ids) = only_root_ids {
@@ -439,7 +442,12 @@ pub fn read_snapshot_bytes(
 ) -> AppResult<Vec<u8>> {
     let rel = safe_rel_path(rel_path)
         .ok_or_else(|| AppError::new("invalid_manifest", "Caminho inválido no manifesto."))?;
-    let src = snapshot_dir(vault, profile_id).join("roots").join(root_id).join(rel);
+    let src = long_path(
+        &snapshot_dir(vault, profile_id)
+            .join("roots")
+            .join(root_id)
+            .join(rel),
+    );
     let mut buf = Vec::new();
     read_snapshot_file_to_writer(&src, &mut buf, key)?;
     Ok(buf)
@@ -467,7 +475,7 @@ pub fn set_manifest_source_signature(
 
 /// Remove a pasta de snapshot de um perfil (usado apenas em operações internas de limpeza).
 pub fn remove_profile_storage(vault: &Path, profile_id: &str) -> AppResult<()> {
-    let dir = profile_dir(vault, profile_id);
+    let dir = long_path(&profile_dir(vault, profile_id));
     if dir.exists() {
         fs::remove_dir_all(&dir)?;
     }
@@ -481,7 +489,7 @@ pub fn write_credentials_snapshot(vault: &Path, profile_id: &str, bytes: &[u8]) 
 
 /// Lê bytes do snapshot de credenciais (protegidos por DPAPI).
 pub fn read_credentials_snapshot(vault: &Path, profile_id: &str) -> AppResult<Option<Vec<u8>>> {
-    let path = credentials_snapshot_path(vault, profile_id);
+    let path = long_path(&credentials_snapshot_path(vault, profile_id));
     if !path.is_file() {
         return Ok(None);
     }
@@ -499,10 +507,15 @@ pub fn materialize_entry_checked(
 ) -> AppResult<()> {
     let rel = safe_rel_path(&entry.rel_path)
         .ok_or_else(|| AppError::new("invalid_manifest", "Caminho inválido no manifesto."))?;
-    let src = snapshot_dir(vault, profile_id).join("roots").join(root_id).join(rel);
+    let src = long_path(
+        &snapshot_dir(vault, profile_id)
+            .join("roots")
+            .join(root_id)
+            .join(rel),
+    );
     let (size, sha) = crate::crypto::materialize_snapshot_file(&src, dest, key)?;
     if size != entry.size || sha != entry.sha256 {
-        let _ = fs::remove_file(dest);
+        let _ = fs::remove_file(long_path(dest));
         return Err(AppError::new(
             "snapshot_corrupt",
             format!("Integridade SHA-256 violada em '{}'.", entry.rel_path),

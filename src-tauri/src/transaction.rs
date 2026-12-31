@@ -2,6 +2,7 @@ use crate::crypto::{read_snapshot_file_to_writer, sha256_hex, write_atomic, writ
 use crate::error::{AppError, AppResult};
 use crate::filter::{collect_managed, safe_rel_path, signature_from_roots, ManagedFile, PathFilter};
 use crate::models::{LastRollbackInfo, PathKind, SwapMode, TargetConfig};
+use crate::pathutil::long_path;
 use crate::snapshot::{
     check_component, read_manifest, ManifestEntry, ManifestRoot, SnapshotManifest,
 };
@@ -61,7 +62,7 @@ pub fn write_rollback_meta(vault: &Path, meta: &RollbackMeta) -> AppResult<()> {
 }
 
 pub fn read_rollback_meta(vault: &Path, id: &str) -> AppResult<RollbackMeta> {
-    let path = rollback_meta_path(vault, id);
+    let path = long_path(&rollback_meta_path(vault, id));
     if !path.is_file() {
         return Err(AppError::not_found(format!("Rollback '{id}'")));
     }
@@ -73,7 +74,7 @@ pub fn read_rollback_meta(vault: &Path, id: &str) -> AppResult<RollbackMeta> {
 }
 
 pub fn list_rollback_metas(vault: &Path) -> Vec<RollbackMeta> {
-    let dir = vault.join("rollbacks");
+    let dir = long_path(&vault.join("rollbacks"));
     let mut out = Vec::new();
     let Ok(entries) = fs::read_dir(&dir) else {
         return out;
@@ -107,11 +108,11 @@ pub fn create_rollback(
     key: Option<&VaultKey>,
     cred_backup_bytes: Option<&[u8]>,
 ) -> AppResult<RollbackMeta> {
-    let dir = rollback_dir(vault, operation_id);
+    let dir = long_path(&rollback_dir(vault, operation_id));
     if dir.exists() {
         fs::remove_dir_all(&dir)?;
     }
-    let backup_roots = rollback_backup_roots(vault, operation_id);
+    let backup_roots = long_path(&rollback_backup_roots(vault, operation_id));
     fs::create_dir_all(&backup_roots)?;
 
     let mut manifest_roots = Vec::new();
@@ -179,11 +180,11 @@ pub fn create_rollback(
 }
 
 pub fn rollback_credentials_bytes(vault: &Path, id: &str) -> AppResult<Option<Vec<u8>>> {
-    let path = rollback_credentials_path(vault, id);
+    let path = long_path(&rollback_credentials_path(vault, id));
     if !path.is_file() {
         return Ok(None);
     }
-    Ok(Some(fs::read(path)?))
+    Ok(Some(fs::read(&path)?))
 }
 
 /// Mantém apenas os `keep` rollbacks mais recentes. O rollback `current_id` nunca é removido.
@@ -200,9 +201,9 @@ pub fn prune_rollbacks(vault: &Path, keep: u32, current_id: &str) {
             kept += 1;
             continue;
         }
-        let dir = rollback_dir(vault, &meta.id);
+        let dir = long_path(&rollback_dir(vault, &meta.id));
         if dir.exists() {
-            let _ = fs::remove_dir_all(dir);
+            let _ = fs::remove_dir_all(&dir);
         }
     }
 }
@@ -298,7 +299,7 @@ impl StagedApply {
     /// consolida cada ficheiro temporário atomicamente e limpa pastas vazias.
     pub fn commit(mut self) -> AppResult<()> {
         for old in &self.remove_files {
-            match fs::remove_file(old) {
+            match fs::remove_file(long_path(old)) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => {
@@ -311,10 +312,11 @@ impl StagedApply {
         }
         for staged in self.temps.drain(..) {
             let StagedTemp { tmp, dest, .. } = staged;
-            if let Some(parent) = dest.parent() {
+            let dest_long = long_path(&dest);
+            if let Some(parent) = dest_long.parent() {
                 fs::create_dir_all(parent)?;
             }
-            tmp.persist(&dest).map_err(|e| {
+            tmp.persist(&dest_long).map_err(|e| {
                 AppError::io(
                     format!("Não foi possível consolidar atomicamente '{}'", dest.display()),
                     e.error,
@@ -329,10 +331,11 @@ impl StagedApply {
 }
 
 fn cleanup_empty_dirs(dir_root: &Path, filter: &PathFilter) {
-    if !dir_root.is_dir() {
+    let walk_root = long_path(dir_root);
+    if !walk_root.is_dir() {
         return;
     }
-    let dirs: Vec<PathBuf> = WalkDir::new(dir_root)
+    let dirs: Vec<PathBuf> = WalkDir::new(&walk_root)
         .follow_links(false)
         .contents_first(true)
         .into_iter()
@@ -341,7 +344,7 @@ fn cleanup_empty_dirs(dir_root: &Path, filter: &PathFilter) {
         .map(|e| e.into_path())
         .collect();
     for d in dirs {
-        let rel = crate::filter::rel_from_root(dir_root, &d);
+        let rel = crate::filter::rel_from_root(&walk_root, &d);
         if filter.matches_excludes(&rel) {
             continue;
         }
@@ -355,7 +358,7 @@ fn cleanup_empty_dirs(dir_root: &Path, filter: &PathFilter) {
 
 fn hash_plain_file(path: &Path) -> AppResult<(u64, String)> {
     use sha2::{Digest, Sha256};
-    let mut f = File::open(path)?;
+    let mut f = File::open(long_path(path))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 128 * 1024];
     let mut total = 0u64;
@@ -484,7 +487,7 @@ fn stage_entries(
             let rel = safe_rel_path(&entry.rel_path).ok_or_else(|| {
                 AppError::new("invalid_manifest", format!("Caminho inválido: '{}'", entry.rel_path))
             })?;
-            let src = base_root.join(&mroot.root_id).join(&rel);
+            let src = long_path(&base_root.join(&mroot.root_id).join(&rel));
             if !src.is_file() {
                 return Err(AppError::new(
                     "snapshot_corrupt",
@@ -498,8 +501,9 @@ fn stage_entries(
             let parent = dest.parent().ok_or_else(|| {
                 AppError::invalid(format!("Destino inválido: {}", dest.display()))
             })?;
-            fs::create_dir_all(parent)?;
-            let tmp = NamedTempFile::new_in(parent)?;
+            let parent_long = long_path(parent);
+            fs::create_dir_all(&parent_long)?;
+            let tmp = NamedTempFile::new_in(&parent_long)?;
             let (size, sha) = {
                 let mut writer = BufWriter::new(tmp.as_file());
                 let result = read_snapshot_file_to_writer(&src, &mut writer, key)?;
@@ -565,7 +569,13 @@ pub fn stage_apply_snapshot(
             ),
         )
     })?;
-    let base = vault.join("profiles").join(profile_id).join("snapshot").join("roots");
+    let base = long_path(
+        &vault
+            .join("profiles")
+            .join(profile_id)
+            .join("snapshot")
+            .join("roots"),
+    );
     stage_entries(target, filter, &base, &manifest.roots, key)
 }
 
@@ -583,7 +593,7 @@ pub fn stage_restore_rollback(
             format!("{msg} Não é possível restaurar este rollback com a configuração atual."),
         )
     })?;
-    let base = rollback_backup_roots(vault, &meta.id);
+    let base = long_path(&rollback_backup_roots(vault, &meta.id));
     stage_entries(target, filter, &base, &meta.roots, key)
 }
 
@@ -602,7 +612,7 @@ pub fn verify_rollback_backup(
             let rel = safe_rel_path(&entry.rel_path).ok_or_else(|| {
                 AppError::new("invalid_manifest", "Caminho inválido nos metadados de rollback.")
             })?;
-            let src = base.join(&root.root_id).join(&rel);
+            let src = long_path(&base.join(&root.root_id).join(&rel));
             if !src.is_file() {
                 return Err(AppError::new(
                     "rollback_corrupt",

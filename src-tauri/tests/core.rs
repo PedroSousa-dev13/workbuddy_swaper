@@ -536,3 +536,86 @@ fn engine_vault_encryption_lifecycle() -> AppResult<()> {
     assert!(!manifest_plain.encrypted);
     Ok(())
 }
+
+#[test]
+fn snapshot_capture_and_swap_support_paths_above_max_path() -> AppResult<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    // Caminho do cofre suficientemente longo para que o snapshot (profiles/<uuid>/
+    // snapshot.tmp-.../roots/.../<rel>) ultrapasse MAX_PATH no Windows.
+    let vault = root.join("v".repeat(70)).join("w".repeat(70));
+    let state = root.join("state");
+    let nested_rel = "security/threat-database/threat-7ae513281a5e2391-7ae513281a5e-4c97aa2b-d71d-49fa-965b-8f42538e0466.db";
+    let deep_file = state.join("security").join("threat-database").join(
+        "threat-7ae513281a5e2391-7ae513281a5e-4c97aa2b-d71d-49fa-965b-8f42538e0466.db",
+    );
+    fs::create_dir_all(deep_file.parent().unwrap())?;
+    fs::write(&deep_file, vec![7u8; 4096])?;
+    fs::write(state.join("auth.json"), b"conta A")?;
+    let exe = root.join("fake-workbuddy.exe");
+    fs::write(&exe, b"executavel ficticio para testes")?;
+
+    let engine = Engine::open_at(
+        root.join("config.json"),
+        root.join("history.json"),
+        vault,
+    )?;
+    let mut emit = |_p: ProgressSnapshot| {};
+    let snap = ops_setup::wizard_complete(&engine, wizard_input(&exe, &state), false, &mut emit)?;
+    assert!(snap.config.onboarding_complete);
+    let profile_a = snap.profiles[0].profile.clone();
+    assert_eq!(profile_a.snapshot.as_ref().map(|s| s.file_count), Some(2));
+    let manifest = workbuddy_harness_lib::snapshot::read_manifest(&engine.vault_path(), &profile_a.id)?
+        .expect("manifesto");
+    assert!(manifest
+        .roots
+        .iter()
+        .flat_map(|r| r.entries.iter())
+        .any(|e| e.rel_path == nested_rel));
+    // Verifica a leitura do snapshot em caminho longo.
+    workbuddy_harness_lib::snapshot::verify_snapshot(
+        &engine.vault_path(),
+        &profile_a.id,
+        &manifest,
+        None,
+    )?;
+
+    // Nova conta: captura atómica (tmp + rename) em caminho longo.
+    fs::write(&deep_file, vec![9u8; 2048])?;
+    fs::write(state.join("outra.txt"), b"conta B")?;
+    ops_new_capture::new_profile_from_current(
+        &engine,
+        CreateProfileInput {
+            alias: "Conta B".to_string(),
+            identifier: "b@exemplo.pt".to_string(),
+            tag: String::new(),
+            color: "#5ad1e6".to_string(),
+            notes: String::new(),
+            extra_args: Vec::new(),
+            env: Vec::new(),
+        },
+        false,
+        &mut emit,
+    )?;
+    let cfg_b = engine.config_snapshot();
+    let profile_b = cfg_b
+        .active_target()
+        .and_then(|t| t.active_profile())
+        .cloned()
+        .expect("perfil B ativo");
+
+    // Swap de volta para A: rollback e aplicação com origens em caminho longo.
+    let record = ops_swap::swap_now(&engine, &profile_a.id, false, false, &mut emit)?;
+    assert_eq!(record.status, OperationStatus::Success);
+    assert_eq!(fs::read(&deep_file)?, vec![7u8; 4096]);
+    assert_eq!(fs::read(state.join("auth.json"))?, b"conta A");
+
+    // Rollback para B a partir do backup de rollback em caminho longo.
+    let record_rb = ops_swap::restore_rollback(&engine, None, false, false, &mut emit)?;
+    assert_eq!(record_rb.status, OperationStatus::Success);
+    assert_eq!(fs::read(&deep_file)?, vec![9u8; 2048]);
+    assert_eq!(fs::read(state.join("outra.txt"))?, b"conta B");
+    assert!(engine.config_snapshot().active_target().is_some());
+    let _ = profile_b;
+    Ok(())
+}

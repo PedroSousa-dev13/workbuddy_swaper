@@ -1,4 +1,5 @@
 use crate::error::{AppError, AppResult};
+use crate::pathutil::long_path;
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -39,23 +40,24 @@ pub fn marker_path(vault: &Path) -> PathBuf {
 }
 
 pub fn is_encryption_initialized(vault: &Path) -> bool {
-    marker_path(vault).is_file()
+    long_path(&marker_path(vault)).is_file()
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> AppResult<()> {
+    let path = long_path(path);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or_else(|| Path::new(".")))?;
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
-    tmp.persist(path)
+    tmp.persist(&path)
         .map_err(|e| AppError::io("Não foi possível gravar o ficheiro de forma atómica", e.error))?;
     Ok(())
 }
 
 pub fn read_marker(vault: &Path) -> AppResult<Option<EncryptionMarker>> {
-    let path = marker_path(vault);
+    let path = long_path(&marker_path(vault));
     if !path.is_file() {
         return Ok(None);
     }
@@ -115,7 +117,7 @@ pub fn write_marker(vault: &Path, marker: &EncryptionMarker) -> AppResult<()> {
 }
 
 pub fn remove_marker(vault: &Path) -> AppResult<()> {
-    let path = marker_path(vault);
+    let path = long_path(&marker_path(vault));
     if path.exists() {
         fs::remove_file(&path)?;
     }
@@ -291,7 +293,7 @@ pub fn decrypt_reader_to_writer<R: Read, W: Write>(
 }
 
 pub fn is_encrypted_file(path: &Path) -> AppResult<bool> {
-    let mut f = File::open(path)?;
+    let mut f = File::open(long_path(path))?;
     let mut magic = [0u8; 4];
     match f.read_exact(&mut magic) {
         Ok(()) => Ok(&magic == MAGIC),
@@ -307,7 +309,7 @@ pub fn read_snapshot_file_to_writer<W: Write>(
     writer: &mut W,
     key: Option<&VaultKey>,
 ) -> AppResult<(u64, String)> {
-    let file = File::open(src)?;
+    let file = File::open(long_path(src))?;
     let mut reader = BufReader::new(file);
     let encrypted = is_encrypted_file(src)?;
     if encrypted {
@@ -338,6 +340,7 @@ pub fn write_snapshot_from_reader<R: Read>(
     dest: &Path,
     key: Option<&VaultKey>,
 ) -> AppResult<(u64, String)> {
+    let dest = long_path(dest);
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -364,7 +367,7 @@ pub fn write_snapshot_from_reader<R: Read>(
         (total, hex::encode(hasher.finalize()))
     };
     tmp.as_file().sync_all()?;
-    tmp.persist(dest)
+    tmp.persist(&dest)
         .map_err(|e| AppError::io("Não foi possível consolidar o ficheiro do snapshot", e.error))?;
     Ok(result)
 }
@@ -375,6 +378,7 @@ pub fn materialize_snapshot_file(
     dest: &Path,
     key: Option<&VaultKey>,
 ) -> AppResult<(u64, String)> {
+    let dest = long_path(dest);
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -384,7 +388,7 @@ pub fn materialize_snapshot_file(
         read_snapshot_file_to_writer(src, &mut writer, key)?
     };
     tmp.as_file().sync_all()?;
-    tmp.persist(dest)
+    tmp.persist(&dest)
         .map_err(|e| AppError::io("Não foi possível materializar o ficheiro", e.error))?;
     Ok((size, hash))
 }
