@@ -424,3 +424,11 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# WorkBuddy Harness (Tauri v2 + Vite/React)
+/dist/
+/src-tauri/target/
+/src-tauri/gen/schemas/
+.env
+.env.*
+!.env.example

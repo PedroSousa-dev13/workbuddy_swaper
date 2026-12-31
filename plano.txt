@@ -1,0 +1,82 @@
+Cria uma aplicação desktop nativa completa e pronta a compilar/executar chamada **WorkBuddy Harness**, concebida como um **harness/launcher de troca de contas** para a aplicação desktop (e/ou CLI) real do **WorkBuddy (Tencent)** instalada na máquina. Toda a interface em Português de Portugal (PT-PT).
+
+Princípio central: NÃO é um wrapper web nem um browser com abas/WebViews. É um orquestrador nativo de sistema operativo que isola, captura, restaura e alterna contas/sessões reais do cliente desktop/CLI do WorkBuddy, fechando/lançando o processo de forma segura e mantendo rollback contra perda de sessão.
+
+=== 1. STACK TÉCNICA E SEGURANÇA ===
+- **Tauri v2 (Rust) + React + TypeScript (strict) + Tailwind CSS + lucide-react + zustand.**
+  - O backend Rust trata diretamente de processos do SO, locks de ficheiros, snapshots atómicos, symlinks/junctions, encriptação do vault local, system tray, atalhos globais e subcomandos CLI.
+  - A UI React é leve, rápida e responsiva em estilo escuro industrial/ferramenta de engenharia (tipo launcher/devtool).
+- **Segurança e rigor (regras obrigatórias):**
+  - NÃO inventes caminhos fixos, nomes de executáveis internos, chaves de registo, tabelas SQLite nem APIs privadas/OAuth da Tencent/WorkBuddy.
+  - Todo e qualquer caminho (executável, pastas de estado/configuração, ficheiros individuais, argumentos de arranque e entradas de credenciais) tem de ser **descoberto de forma assistida** (wizard de deteção que o utilizador revê e confirma) e **totalmente editável nas Definições**.
+  - Não peças nem guardes passwords em texto limpo. O harness gere apenas snapshots de estado/sessão já autenticados pelo cliente oficial.
+  - Não implementes bypass de CAPTCHA, MFA, rate limits ou proteções anti-tamper.
+  - Zero telemetria externa: 100% local.
+- **Regras anti-atalho:**
+  - Entrega TODOS os ficheiros completos (Rust + TypeScript + React + configuração Tauri). Proibido usar `// TODO`, `...`, mocks a fingir troca de conta ou funções stubbed.
+  - Verifica versões compatíveis das crates Rust e pacotes npm, garante `tsc --noEmit`, `npm run build` e `cargo check` (ou build Tauri) limpos sem erros.
+  - Foco principal em **Windows**, mantendo abstração de plataforma limpa para macOS e Linux onde aplicável.
+
+=== 2. OS 3 MODOS DE TROCA DE CONTAS (CONFIGURÁVEIS POR TARGET) ===
+Suporta três estratégias reais (o utilizador escolhe no Wizard e pode mudar nas Definições):
+
+1. **Modo Isolado (Recomendado quando suportado pelo cliente)**
+   - Cada conta tem a sua própria pasta isolada dentro do vault (ex.: `<vault>/profiles/<id>/data`).
+   - Lança o WorkBuddy passando argumentos customizados configuráveis (ex.: `--user-data-dir="{profile_dir}"` ou template livre definido pelo utilizador) e/ou variáveis de ambiente redirecionadas (ex.: `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `XDG_CONFIG_HOME` ou vars customizadas).
+   - Permite opcionalmente correr **múltiplas instâncias em paralelo** (uma por conta) se o cliente permitir.
+
+2. **Modo Snapshot & Swap Atómico (Compatível com clientes de caminho fixo)**
+   - Fluxo obrigatório e seguro ao trocar de conta `A → B`:
+     1. Deteta processos ativos do WorkBuddy (incluindo processos-filho).
+     2. Tenta fecho gracioso; espera libertação de file locks (timeout configurável); só força `kill` se o utilizador confirmar ou tiver auto-kill ativado.
+     3. **Auto-Save obrigatório:** faz snapshot atualizado do estado real em disco da conta `A` antes de sobrescrever (para não perder refresh tokens ou alterações feitas durante a sessão).
+     4. Cria um **backup de rollback** temporário da pasta/ficheiros alvo.
+     5. Substitui atomicamente os ficheiros/pastas incluídos no escopo pelo snapshot da conta `B` (e aplica entradas de credenciais/registo configuradas, se existirem).
+     6. Valida integridade via manifest **SHA-256** (em caso de erro, reverte automaticamente para o backup de rollback).
+     7. Relança o WorkBuddy com os argumentos configurados e regista a operação no log/histórico local.
+
+3. **Modo Junction / Symlink (Avançado, opt-in)**
+   - Move o conteúdo original (após backup de segurança) para o vault e aponta o caminho fixo do cliente para a pasta do perfil ativo através de NTFS Junction (Windows) ou symlink (macOS/Linux), evitando copiar gigabytes de cache em cada troca.
+   - Inclui verificação prévia de permissões e opção de **"Desfazer Junction e restaurar pasta original"**.
+
+=== 3. COFRE DE CREDENCIAIS DO SO E REGRAS DE CACHE ===
+- **Include / Exclude Lists (muito importante para trocas rápidas):**
+  - Permite definir que ficheiros/subpastas entram no snapshot da conta (ex.: `Cookies`, `Local Storage`, `Network`, `auth*`, `config.json`, `*.db`) e quais ficam **excluídos** (ex.: caches pesados, logs, crash dumps, updates).
+  - Calcula e mostra o tamanho real em disco de cada perfil e o espaço poupado por exclusões.
+- **Integração opcional com Credential Store do SO (Windows):**
+  - Secção dedicada onde o utilizador pode listar/filtrar (por prefixo/palavra-chave definida por ele) entradas existentes no **Windows Credential Manager** (usando API Win32/cmdkey de forma segura em Rust — sem mostrar segredos em logs/UI), associar as entradas relevantes ao perfil ativo e incluí-las no snapshot/swap se o WorkBuddy guardar tokens lá.
+  - Em macOS/Linux (ou se usar DPAPI/cofre ligado à máquina), apresenta aviso claro e honesto sobre as limitações de portabilidade entre utilizadores/máquinas diferentes e sobre eventual rotação/invalidação de refresh tokens pelo servidor.
+- **Encriptação opcional do Vault em repouso:**
+  - Opção para cifrar os snapshots guardados (ex.: AES-256-GCM / Argon2id com chave derivada de passphrase ou protegida via cofre do SO), desativada ou opcional no primeiro arranque para manter fluidez.
+
+=== 4. WIZARD DE AUTO-DESCOBERTA (PRIMEIRO ARRANQUE) ===
+- Nunca assumes caminhos no código; oferece um Wizard guiado de 3 passos:
+  1. **Detetar Cliente:** botão `"Procurar instalação"` que varre caminhos padrão de instalação do SO e processos atualmente em execução à procura de nomes contendo termos configuráveis (ex.: `workbuddy`, `tencent`) + opção manual `"Escolher executável (.exe / app / bin)"`.
+  2. **Detetar Pastas de Estado:** varre (`%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%`, `~/.config`, `~/Library/Application Support`) por pastas candidatas e permite ao utilizador marcar exatamente que pastas/ficheiros fazem parte da sessão (mostrando tamanho e última modificação) e testar se o cliente aceita modo Isolado ou precisa de Snapshot & Swap.
+  3. **Capturar Conta Atual (Perfil #1):** dá um nome à sessão atualmente iniciada na máquina (ex.: `"Conta Principal"`), grava o primeiro snapshot e oferece o botão `"Criar nova conta limpa"` (que prepara um estado vazio e abre o cliente oficial para o utilizador autenticar a segunda conta uma única vez).
+
+=== 5. FUNCIONALIDADES DA APP DESKTOP ===
+
+A) Painel Principal — Harness de Contas
+- Cabeçalho de estado em tempo real:
+  - **Conta Ativa no disco** (badge destacada + cor).
+  - **Estado do processo WorkBuddy:** `Em execução (PID · uptime)` / `Parado` / `A fechar...` / `A trocar...`, com botões rápidos `Lançar`, `Reiniciar`, `Fechar`, `Capturar estado atual`.
+  - Modo ativo (`Isolado` / `Swap Atómico` / `Junction`) e tamanho total do Vault.
+- Grelha/Lista compacta de perfis (com pesquisa instantânea, filtro por tag, favoritos/fixar no topo e drag-and-drop para ordenar):
+  - Cada cartão mostra: avatar/cor, alias (ex.: `"Work A"`, `"Cliente B"`, `"Backup"`), identificador/email opcional, tag colorida, tamanho do snapshot, carimbo `"Último uso"`, aviso se o estado em disco divergir do último snapshot (`Alterações por guardar`) e estado (`Ativo`, `Em execução`, `Pronto`, `Vazio / Por autenticar`).
+  - Ações no cartão:
+    - **`Trocar agora`** (1 clique — executa o pipeline completo com progresso por etapa em tempo real).
+    - **`Lançar em paralelo`** (quando em Modo Isolado).
+    - **`Sync / Capturar`** (atualiza o snapshot no vault a partir do estado atual).
+    - **`Editar`** (alias, identificador, tag, cor, notas livres de plano/quota/validade, args extra e vars de ambiente por conta).
+    - **`Eliminar`** (dupla confirmação + opção de manter ou apagar backup).
+- Botão **`+ Nova Conta`** com duas opções:
+  - `Nova conta limpa` (prepara perfil vazio e abre o WorkBuddy oficial para login).
+  - `Capturar sessão atual` (transforma o que está neste momento aberto no WorkBuddy num novo perfil).
+
+B) Pipeline Visual de Troca + Logs de Auditoria
+- Ao clicar em `Trocar agora`, mostra um stepper/overlay claro com cada etapa em tempo real: `A verificar processo → A fechar cliente → A guardar conta atual (auto-save) → A criar rollback → A aplicar snapshot → A verificar SHA-256 → A relançar cliente`.
+- Aba/Painel de **Histórico e Logs**: cada troca, captura, rollback ou erro fica registado com hora, origem→destino, duração (ms), bytes movidos e botão **`Restaurar último rollback`** caso algo corra mal.
+
+C) Quick Switcher Global + System Tray + Atalhos
+- **System

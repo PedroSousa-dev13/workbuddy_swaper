@@ -1,0 +1,65 @@
+[package]
+name = "workbuddy-harness"
+version = "0.1.0"
+description = "WorkBuddy Harness — orquestrador nativo de troca de contas para o cliente WorkBuddy"
+authors = ["WorkBuddy Harness"]
+license = "MIT"
+repository = ""
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "workbuddy_harness_lib"
+# Apenas desktop (Windows/macOS/Linux): o binário liga diretamente à rlib.
+# staticlib/cdylib só são necessárias para alvos móveis (iOS/Android).
+crate-type = ["rlib"]
+
+[[bin]]
+name = "workbuddy-harness"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.1", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-global-shortcut = "2.4.1"
+tauri-plugin-single-instance = "2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+uuid = { version = "1.16", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive"] }
+globset = "0.4"
+walkdir = "2.5"
+parking_lot = "0.12"
+dirs = "5.0"
+sha2 = "0.10"
+aes-gcm = "0.10"
+argon2 = "0.5"
+zeroize = { version = "1.8", features = ["derive"] }
+base64 = "0.22"
+rand = "0.8"
+hex = "0.4"
+tempfile = "3"
+rpassword = "7.4"
+sysinfo = "0.33.1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+  "Win32_Foundation",
+  "Win32_Security_Credentials",
+  "Win32_Security_Cryptography",
+  "Win32_System_Console",
+  "Win32_UI_WindowsAndMessaging",
+] }
+junction = "2.1.0"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
