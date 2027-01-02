@@ -8,6 +8,30 @@ Toda a interface está em **Português de Portugal (PT-PT)**.
 
 ---
 
+## Capturas de ecrã
+
+Capturas da interface em português europeu com estado de demonstração — contas (`Trabalho`, `Pessoal`, `Projetos`), credenciais e histórico fictícios, com caminhos em `C:\Users\exemplo`; nenhum dado real do utilizador ou do cliente é mostrado.
+
+**Painel** — cabeçalho de estado em tempo real, contas com snapshots e divergências, pesquisa, tags e ações de troca:
+
+![Painel principal](docs/screenshots/painel.png)
+
+**Pipeline de troca** — progresso das 7 etapas do Swap Atómico com tempos e detalhe por fase:
+
+![Pipeline de troca em curso](docs/screenshots/pipeline.png)
+
+**Histórico** — operações com filtros, último rollback restaurável e auto-rollback em caso de erro:
+
+![Histórico e auditoria](docs/screenshots/historico.png)
+
+**Credenciais** — associações ao Cofre de Credenciais do Windows e lista de entradas sem expor segredos:
+
+![Credenciais do sistema operativo](docs/screenshots/credenciais.png)
+
+**Definições** — alvo ativo, modo de troca, pastas de estado, filtros include/exclude e estatísticas de poupança:
+
+![Definições do alvo ativo](docs/screenshots/definicoes.png)
+
 ## Funcionalidades
 
 - **Configuração inicial automática** (`Configurar WorkBuddy Harness`): ao abrir pela primeira vez, o Harness deteta o executável principal, os dados de sessão/credenciais (sem pastas de trabalho/logs gigantes e sem os dados do próprio Harness), os nomes de processo, o modo predefinido (Swap Atómico) e a disponibilidade de captura. Confirmar com **um clique** em `Configurar automaticamente`; `Rever e ajustar` permite rever/editar executável, caminhos e alias antes de confirmar, e o assistente manual em 3 passos continua disponível como alternativa. Tudo permanece editável nas Definições.
